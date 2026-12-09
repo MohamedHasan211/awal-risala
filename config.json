@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "banned_extra": [],
+  "defaults": {
+    "platform": "facebook",
+    "archetype": "home_food"
+  },
+  "limits": {
+    "max_lines": 3,
+    "max_chars": 430
+  }
+}
