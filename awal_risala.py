@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -825,6 +826,12 @@ function copyMsg(btn, id){
 """
 
 
+def close_form(token):
+    return ("<form method=\"post\" action=\"/quit?k=" + html.escape(token) +
+            "\" style=\"display:inline;margin:0\"><button class=\"ghost small\" "
+            "type=\"submit\">اقفل الأداة</button></form>")
+
+
 def options(items, selected=None):
     out = []
     for it in items:
@@ -882,7 +889,7 @@ def page_form(token, cfg, done=False, error=""):
     body.append("<button type=\"submit\">اعمل الرسالة</button>")
     body.append("</div></form>")
     body.append("<p class=\"kv\"><a href=\"/history?k=" + html.escape(token) +
-                "\">السجل والنتايج</a></p>")
+                "\">السجل والنتايج</a> · " + close_form(token) + "</p>")
     return page("أول رسالة", "".join(body), FORM_JS)
 
 
@@ -943,7 +950,7 @@ def page_report(token, prof, res, rec_id):
                  "<p class=\"hint\">التعديل بيتسجل، وأول جملة فيه بتتحفظ كصياغة تفضلها.</p></details>")
     parts.append("<p class=\"kv\"><a href=\"/?k=" + html.escape(token) +
                  "\">بروسبكت جديد</a> · <a href=\"/history?k=" + html.escape(token) +
-                 "\">السجل والنتايج</a></p>")
+                 "\">السجل والنتايج</a> · " + close_form(token) + "</p>")
     return page(prof.get("name", "أول رسالة"), "".join(parts), FORM_JS)
 
 
@@ -1154,6 +1161,60 @@ def save_report_files(rec_id, prof, res):
     (REPORTS / (rec_id + ".html")).write_text(body, encoding="utf-8")
 
 
+BROWSER_CANDIDATES = [
+    ("msedge", [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+                r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+                r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"]),
+    ("chrome", [r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+                r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+                r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"]),
+]
+
+
+def find_app_browser(url, exists=None, environ=None):
+    """First installed Edge, then Chrome, as an app window with no address bar."""
+    exists = exists or os.path.exists
+    environ = environ or os.environ
+    for name, paths in BROWSER_CANDIDATES:
+        for raw in paths:
+            path = raw
+            for var in re.findall(r"%([^%]+)%", raw):
+                if var not in environ:
+                    path = None
+                    break
+                path = path.replace("%" + var + "%", environ[var])
+            if not path:
+                continue
+            if exists(path):
+                return name, [path, "--app=" + url, "--window-size=900,1000"]
+    return None, None
+
+
+def open_app_window(url):
+    """Open the tool as its own window. Returns the name of what opened it."""
+    if sys.platform != "win32":
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+        return "browser"
+    name, cmd = find_app_browser(url)
+    if cmd:
+        try:
+            flags = 0
+            if hasattr(subprocess, "DETACHED_PROCESS"):
+                flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen(cmd, close_fds=True, creationflags=flags)
+            return name
+        except Exception:
+            pass
+    try:
+        webbrowser.open(url)
+        return "browser"
+    except Exception:
+        return "none"
+
+
 def find_port(start=8787):
     import socket
     for port in range(start, start + 40):
@@ -1181,15 +1242,15 @@ def serve(open_browser=True):
     url = "http://127.0.0.1:%d/?k=%s" % (server.server_address[1], token)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     out("Awal Risala is running.")
-    out("Open this page if the browser did not open by itself:")
+    out("Open this page if the window did not open by itself:")
     out("  " + url)
     out("")
-    out("Close this window when you are done.")
+    opened = "none"
     if open_browser:
-        try:
-            webbrowser.open(url)
-        except Exception:
-            pass
+        opened = open_app_window(url)
+        out("Opened in: " + opened)
+    out("Close the app window, or click the close link on the page, when you are done.")
+    out("This console window can stay minimised.")
     try:
         while not state.stopping:
             time.sleep(0.5)
@@ -1409,6 +1470,23 @@ def selftest():
     _t("form lists every evidence type",
        all(e["label"] in form for e in EVIDENCE), results)
     _t("report has a copy button", "copyMsg" in esc and "انسخ الرسالة" in esc, results)
+    _t("pages offer a close button", "اقفل الأداة" in esc and "اقفل الأداة" in form, results)
+
+    # launcher: Edge first, then Chrome, then the default browser
+    win = {"ProgramFiles": r"C:\Program Files", "LOCALAPPDATA": r"C:\Users\M\AppData\Local"}
+    edge = r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    name, cmd = find_app_browser("http://127.0.0.1:8787/?k=x",
+                                 exists=lambda p: p in (edge, chrome), environ=win)
+    _t("app window prefers Edge", name == "msedge" and cmd[1].startswith("--app=http"), results,
+       str(cmd))
+    name2, cmd2 = find_app_browser("http://127.0.0.1:8787/?k=x",
+                                   exists=lambda p: p == chrome, environ=win)
+    _t("falls back to Chrome", name2 == "chrome" and cmd2[0] == chrome, results, str(cmd2))
+    name3, cmd3 = find_app_browser("http://x", exists=lambda p: False, environ=win)
+    _t("no browser found returns nothing", name3 is None and cmd3 is None, results)
+    name4, cmd4 = find_app_browser("http://x", exists=lambda p: True, environ={})
+    _t("a missing ProgramFiles variable is skipped", name4 is None or cmd4 is None, results)
 
     # 24: console output stays ASCII
     src = pathlib.Path(__file__).read_text(encoding="utf-8")
