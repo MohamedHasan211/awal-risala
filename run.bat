@@ -16,10 +16,5 @@ if not defined PY exit /b 1
 if not exist "awal_risala.py" echo   awal_risala.py is missing next to run.bat.
 if not exist "awal_risala.py" pause
 if not exist "awal_risala.py" exit /b 1
-echo   Awal Risala. The form opens in your browser.
-echo   Keep this window open while you work. Closing it stops the tool.
-echo.
-"%PY%" awal_risala.py
-echo.
-echo   Closed. Press any key to close this window.
-pause >nul
+start "" /min "%PY%" "%~dp0awal_risala.py"
+exit /b 0
